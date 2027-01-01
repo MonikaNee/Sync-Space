@@ -1,6 +1,8 @@
 import { GoogleGenAI } from "@google/genai";
 import { config } from "../config/app.config";
 import UserModel from "../models/user.model";
+import MemberModel from "../models/member.model";
+import ProjectModel from "../models/project.model";
 import TaskModel from "../models/task.model";
 
 const ai = new GoogleGenAI({
@@ -55,65 +57,103 @@ const generateWithFallback = async (contents: string) => {
 };
 
 export const chatWithAI = async (message: string, userId: string) => {
-  const user = await UserModel.findById(userId);
+  const user = await UserModel.findById(userId).lean();
 
-  if (!user || !user.currentWorkspace) {
-    throw new Error("User does not have a current workspace");
+  if (!user) {
+    throw new Error("User not found");
   }
 
-  const tasks = await TaskModel.find({
-    workspace: user.currentWorkspace,
-  })
-    .populate("project", "name emoji")
-    .populate("assignedTo", "name email")
+  const memberships = await MemberModel.find({ userId })
+    .populate("workspaceId", "name description inviteCode")
     .lean();
 
-  const taskContext = tasks.map((task) => ({
-    id: task._id.toString(),
-    title: task.title,
-    description: task.description || "",
-    project: task.project
-      ? {
-          name: (task.project as any).name,
-          emoji: (task.project as any).emoji,
-        }
-      : null,
-    status: task.status,
-    priority: task.priority,
-    assignedTo: task.assignedTo
-      ? {
-          name: (task.assignedTo as any).name,
-          email: (task.assignedTo as any).email,
-        }
-      : null,
-    dueDate: task.dueDate,
-    taskCode: task.taskCode,
-    attachments:
-      task.attachments?.map((attachment: any) => ({
-        name: attachment.name,
-        type: attachment.type,
-        size: attachment.size,
-        url: attachment.url,
-      })) || [],
-  }));
+  const workspaces = memberships
+    .map((member: any) => member.workspaceId)
+    .filter(Boolean);
+
+  const workspaceIds = workspaces.map((ws: any) => ws._id);
+
+  const [projects, tasks] = await Promise.all([
+    ProjectModel.find({ workspace: { $in: workspaceIds } })
+      .select("name emoji description workspace")
+      .lean(),
+    TaskModel.find({ workspace: { $in: workspaceIds } })
+      .populate("project", "name emoji")
+      .populate("assignedTo", "name email")
+      .lean(),
+  ]);
+
+  const workspaceContext = workspaces.map((ws: any) => {
+    const wsId = ws._id.toString();
+
+    const wsProjects = projects
+      .filter((project: any) => project.workspace?.toString() === wsId)
+      .map((project: any) => ({
+        id: project._id.toString(),
+        name: project.name,
+        emoji: project.emoji || "",
+        description: project.description || "",
+      }));
+
+    const wsTasks = tasks
+      .filter((task: any) => task.workspace?.toString() === wsId)
+      .map((task: any) => ({
+        id: task._id.toString(),
+        title: task.title,
+        description: task.description || "",
+        project: task.project
+          ? {
+              name: (task.project as any).name,
+              emoji: (task.project as any).emoji,
+            }
+          : null,
+        status: task.status,
+        priority: task.priority,
+        assignedTo: task.assignedTo
+          ? {
+              name: (task.assignedTo as any).name,
+              email: (task.assignedTo as any).email,
+            }
+          : null,
+        dueDate: task.dueDate,
+        taskCode: task.taskCode,
+        attachments:
+          task.attachments?.map((attachment: any) => ({
+            name: attachment.name,
+            type: attachment.type,
+            size: attachment.size,
+            url: attachment.url,
+          })) || [],
+      }));
+
+    return {
+      id: wsId,
+      name: ws.name,
+      description: ws.description || "",
+      isCurrentWorkspace: user.currentWorkspace?.toString() === wsId,
+      projects: wsProjects,
+      tasks: wsTasks,
+    };
+  });
 
   const prompt = `
 You are SyncSpace AI, an AI assistant inside a project
 and task management application.
 
-You help users understand their projects and tasks.
+You help users understand all of their workspaces, projects, and tasks.
 
 IMPORTANT RULES:
 1. Only use the workspace data provided below.
-2. Never invent tasks, projects, users, priorities, or deadlines.
-3. If the information is not available, say so.
-4. Keep answers concise and easy to understand.
-5. Use bullet points when listing multiple tasks.
-6. Format dates in a human-friendly way.
-7. Answer the user's question using the workspace data.
+2. Never invent workspaces, tasks, projects, users, priorities, or deadlines.
+3. Distinguish clearly between workspaces, projects, and tasks.
+4. If the information is not available, say so.
+5. Keep answers concise and easy to understand.
+6. Use bullet points when listing multiple items.
+7. Format dates in a human-friendly way.
+8. Answer the user's question using the workspace data.
 
-CURRENT WORKSPACE TASK DATA:
-${JSON.stringify(taskContext, null, 2)}
+USER WORKSPACES DATA (TOTAL: ${workspaceContext.length}):
+${JSON.stringify(workspaceContext, null, 2)}
 
 USER QUESTION:
 ${message}
