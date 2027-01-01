@@ -43,8 +43,12 @@ const LandingPage = () => {
 
           {/* Right side */}
           <div className="flex justify-center">
-            <div className="h-96 w-full rounded-2xl bg-gray-100">
-              {/* Image goes here */}
+            <div className="h-96 w-full overflow-hidden rounded-2xl bg-gray-100">
+              <img
+                src="/images/workspace.jpg"
+                alt="SyncSpace workspace"
+                className="h-full w-full object-cover"
+              />
             </div>
           </div>
 
